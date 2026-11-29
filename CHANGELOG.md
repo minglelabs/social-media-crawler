@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-11-29
+
+- feat: cancel a running download from the toast (stops yt-dlp/gallery-dl, the browser save, or a LinkedIn recording)
+
 ## 2026-11-27
 
 - fix(facebook): photos download at original resolution instead of the small on-screen copy
