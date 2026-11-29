@@ -251,7 +251,7 @@ async function recordVideo(video) {
   if (!finished) return false;
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob(chunks, { type: 'video/webm' }));
-  a.download = `SocialMediaCrawler-${Date.now()}.webm`;
+  a.download = `linkedin_${Date.now()}.webm`;
   a.click();
   return true;
 }

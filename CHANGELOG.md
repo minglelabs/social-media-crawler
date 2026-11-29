@@ -2,6 +2,7 @@
 
 ## 2026-11-29
 
+- fix(all): downloads land directly in your Downloads folder (named <platform>_<file>) instead of two nested folders
 - feat: cancel a running download from the toast (stops yt-dlp/gallery-dl, the browser save, or a LinkedIn recording)
 
 ## 2026-11-27
