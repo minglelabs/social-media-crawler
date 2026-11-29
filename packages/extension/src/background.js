@@ -55,14 +55,31 @@ async function maybeNudge() {
   return { github: REPO, review: fromStore ? `https://chromewebstore.google.com/detail/${chrome.runtime.id}/reviews` : null };
 }
 
+// The toast's Cancel button stops the downloads running for that tab. A job collects what has to be stopped:
+// the helper port (closing it makes the helper kill yt-dlp/gallery-dl) and the browser downloads.
+const jobs = new Map(); // tabId -> Set of jobs
+const CANCELLED = { ok: false, cancelled: true, error: 'Cancelled' };
+function newJob() {
+  return { cancelled: false, stops: new Set() };
+}
+function cancelJob(job) {
+  if (!job || job.cancelled) return;
+  job.cancelled = true;
+  for (const stop of job.stops) stop();
+}
+
 // chrome.downloads.download() resolves as soon as the download starts, so wait for it to finish (or fail)
 // before telling the user it was saved.
-async function saveDirect(url, filename) {
+async function saveDirect(url, filename, job) {
+  if (job?.cancelled) return CANCELLED;
   const id = await chrome.downloads.download({ url, filename, conflictAction: 'uniquify' });
-  return new Promise((resolve) => {
-    const done = (res) => {
+  const stop = () => chrome.downloads.cancel(id).catch(() => {});
+  job?.stops.add(stop);
+  if (job?.cancelled) stop();
+  const res = await new Promise((resolve) => {
+    const done = (r) => {
       chrome.downloads.onChanged.removeListener(listener);
-      resolve(res);
+      resolve(r);
     };
     const listener = (d) => {
       if (d.id !== id || !d.state) return;
@@ -75,19 +92,32 @@ async function saveDirect(url, filename) {
       else if (d?.state === 'interrupted') done({ ok: false, error: d.error ?? 'interrupted' });
     });
   });
+  job?.stops.delete(stop);
+  return job?.cancelled && !res.ok ? CANCELLED : res;
 }
 
 // A long-lived port (unlike sendNativeMessage) keeps the service worker alive while a long video downloads.
-function askHelper(msg, onProgress) {
+// Disconnecting it closes the helper's stdin, which makes the helper stop its download and clean up.
+function askHelper(msg, onProgress, job) {
+  if (job?.cancelled) return Promise.resolve(CANCELLED);
   return new Promise((resolve) => {
     const port = chrome.runtime.connectNative(NATIVE_HOST);
+    const stop = () => {
+      port.disconnect();
+      resolve(CANCELLED);
+    };
+    job?.stops.add(stop);
+    const finish = (res) => {
+      job?.stops.delete(stop);
+      resolve(res);
+    };
     port.onMessage.addListener((res) => {
       if (res?.type === 'progress') return onProgress?.(res.percent);
-      resolve(res);
+      finish(res);
       port.disconnect();
     });
     port.onDisconnect.addListener(() =>
-      resolve({ ok: false, error: chrome.runtime.lastError?.message ?? 'helper disconnected' }));
+      finish({ ok: false, error: chrome.runtime.lastError?.message ?? 'helper disconnected' }));
     port.postMessage(msg);
   });
 }
@@ -96,44 +126,57 @@ function askHelper(msg, onProgress) {
 // original, which the helper (gallery-dl) can fetch. Try that first and keep the on-screen copy as a fallback.
 const FB_PHOTO = /facebook\.com\/(photo\.php|photo\/\?)/;
 
-async function download(msg, tabId) {
+async function download(msg, tabId, job) {
   const platform = platformOf(msg.pageUrl);
   const direct = directUrl(msg);
   if (direct && msg.kind === 'image' && FB_PHOTO.test(msg.permalink ?? '')) {
-    const res = await viaHelper(msg, platform, tabId);
-    if (res?.ok) return res;
-    return saveDirect(direct, filenameFor(direct, platform, msg.kind));
+    const res = await viaHelper(msg, platform, tabId, job);
+    if (res?.ok || job.cancelled) return res;
+    return saveDirect(direct, filenameFor(direct, platform, msg.kind), job);
   }
   if (direct) {
-    const res = await saveDirect(direct, filenameFor(direct, platform, msg.kind));
-    if (res.ok) return res;
+    const res = await saveDirect(direct, filenameFor(direct, platform, msg.kind), job);
+    if (res.ok || job.cancelled) return res;
     // The browser refused or the CDN rejected the request; the helper can still fetch the post itself.
   }
-  return viaHelper(msg, platform, tabId);
+  return viaHelper(msg, platform, tabId, job);
 }
 
 // Streams/blob media: hand the post URL to the local yt-dlp/gallery-dl helper, together with this browser's
 // login cookies for the site (Instagram reels/stories, private posts) so the helper sees what the user sees.
-async function viaHelper(msg, platform, tabId) {
+async function viaHelper(msg, platform, tabId, job) {
   const url = msg.permalink ?? msg.pageUrl;
   const cookies = toNetscape(await chrome.cookies.getAll({ domain: registrableDomain(url) }));
   const progress = (percent) => tabId != null && chrome.tabs.sendMessage(tabId, { type: 'progress', percent }).catch(() => {});
-  const res = await askHelper({ type: 'download', url, cookies, handoff: true }, progress);
+  const res = await askHelper({ type: 'download', url, cookies, handoff: true }, progress, job);
   if (!res?.ok || !res.serve) return res;
   // The helper serves what it fetched on localhost; saving it through the browser puts it in the download list.
   for (const f of res.serve) {
-    const saved = await saveDirect(f.url, `${ROOT}/${platform}/${f.name}`);
+    const saved = await saveDirect(f.url, `${ROOT}/${platform}/${f.name}`, job);
     if (!saved.ok) return saved;
   }
   return { ok: true, via: res.via };
 }
 
 async function handle(msg, tabId) {
-  const res = await download(msg, tabId);
-  return res?.ok ? { ...res, nudge: await maybeNudge() } : res;
+  const job = newJob();
+  if (!jobs.has(tabId)) jobs.set(tabId, new Set());
+  jobs.get(tabId).add(job);
+  try {
+    const res = await download(msg, tabId, job);
+    if (job.cancelled) return CANCELLED;
+    return res?.ok ? { ...res, nudge: await maybeNudge() } : res;
+  } finally {
+    jobs.get(tabId)?.delete(job);
+    if (!jobs.get(tabId)?.size) jobs.delete(tabId);
+  }
 }
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (msg?.type === 'cancel') {
+    for (const job of jobs.get(sender.tab?.id) ?? []) cancelJob(job);
+    return false;
+  }
   if (msg?.type !== 'download') return false;
   handle(msg, sender.tab?.id).then(sendResponse, (err) => sendResponse({ ok: false, error: String(err.message ?? err) }));
   return true;

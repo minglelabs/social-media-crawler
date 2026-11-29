@@ -23,15 +23,18 @@ shadow.innerHTML = `
     button:hover{filter:brightness(1.15)}
     .toast{position:fixed;right:16px;bottom:16px;padding:10px 14px;border-radius:8px;background:#111;color:#fff;
       font:13px system-ui;display:none;pointer-events:none;max-width:320px}
+    .toast .cancel{display:none;margin-left:12px;color:#c4b5fd;text-decoration:underline;cursor:pointer;pointer-events:auto}
     .nudge{position:fixed;right:16px;bottom:64px;padding:12px 14px;border-radius:10px;background:#111;color:#fff;
       font:13px system-ui;display:none;pointer-events:auto;max-width:300px;box-shadow:0 4px 16px rgba(0,0,0,.5)}
     .nudge a{display:inline-block;margin:8px 8px 0 0;padding:6px 10px;border-radius:6px;background:#7c3aed;color:#fff;
       text-decoration:none}
     .nudge .x{position:absolute;top:4px;right:8px;cursor:pointer;opacity:.6}
   </style>
-  <button title="Download">⬇</button><div class="toast"></div><div class="nudge"></div>`;
+  <button title="Download">⬇</button><div class="toast"><span class="msg"></span><span class="cancel" role="button">Cancel</span></div><div class="nudge"></div>`;
 const button = shadow.querySelector('button');
 const toast = shadow.querySelector('.toast');
+const toastMsg = toast.querySelector('.msg');
+const cancelLink = toast.querySelector('.cancel');
 const nudgeBox = shadow.querySelector('.nudge');
 document.documentElement.append(host);
 
@@ -196,9 +199,11 @@ button.addEventListener('mouseenter', () => clearTimeout(hideTimer));
 
 let toastTimer = null;
 // Progress messages stay up until the result replaces them; results fade after a few seconds.
-function notify(text, { sticky = false } = {}) {
+// cancellable: while a download runs, the toast offers a Cancel link.
+function notify(text, { sticky = false, cancellable = false } = {}) {
   clearTimeout(toastTimer);
-  toast.textContent = text;
+  toastMsg.textContent = text;
+  cancelLink.style.display = cancellable ? 'inline' : 'none';
   toast.style.display = 'block';
   if (!sticky) toastTimer = setTimeout(() => (toast.style.display = 'none'), 3500);
 }
@@ -225,6 +230,8 @@ function showNudge({ github, review }) {
 }
 
 // Last resort for streams only the page can read: play the element once and save the captured stream.
+let stopRecording = null;
+// Returns false when the user cancelled the recording (nothing is saved then).
 async function recordVideo(video) {
   const stream = video.captureStream();
   const rec = new MediaRecorder(stream, { mimeType: 'video/webm' });
@@ -234,18 +241,31 @@ async function recordVideo(video) {
   video.currentTime = 0;
   rec.start();
   await video.play();
-  await new Promise((r) => video.addEventListener('ended', r, { once: true }));
+  const finished = await new Promise((r) => {
+    video.addEventListener('ended', () => r(true), { once: true });
+    stopRecording = () => r(false);
+  });
+  stopRecording = null;
   rec.stop();
   await stopped;
+  if (!finished) return false;
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob(chunks, { type: 'video/webm' }));
   a.download = `SocialMediaCrawler-${Date.now()}.webm`;
   a.click();
+  return true;
 }
+
+cancelLink.addEventListener('click', (e) => {
+  e.stopPropagation();
+  notify('Cancelling…', { sticky: true });
+  if (stopRecording) stopRecording();
+  else chrome.runtime.sendMessage({ type: 'cancel' }).catch(() => {});
+});
 
 // Helper progress for the download in flight, so a long video visibly moves instead of looking stuck.
 chrome.runtime.onMessage.addListener((msg) => {
-  if (msg?.type === 'progress' && Number.isFinite(msg.percent)) notify(msg.percent >= 100 ? 'Finishing…' : `Downloading… ${Math.floor(msg.percent)}%`, { sticky: true });
+  if (msg?.type === 'progress' && Number.isFinite(msg.percent)) notify(msg.percent >= 100 ? 'Finishing…' : `Downloading… ${Math.floor(msg.percent)}%`, { sticky: true, cancellable: true });
 });
 
 button.addEventListener('click', async (e) => {
@@ -260,7 +280,7 @@ button.addEventListener('click', async (e) => {
   // A grid thumbnail (profile pages) is wrapped in its own post link; inside a feed post, look the link up.
   const permalink = el.closest(PERMALINK)?.href
     ?? el.closest('article, [data-pressable-container], [role="article"]')?.querySelector(PERMALINK)?.href;
-  notify('Downloading… long videos can take a few minutes', { sticky: true });
+  notify('Downloading… long videos can take a few minutes', { sticky: true, cancellable: true });
   // A cover image on a video link (TikTok/YouTube/Reels grids) stands for the video, not for the picture itself.
   const isVideo = el instanceof HTMLVideoElement || VIDEO_LINK.test(permalink ?? '');
   try {
@@ -271,11 +291,14 @@ button.addEventListener('click', async (e) => {
       pageUrl: location.href,
       permalink: permalink ?? null,
     });
+    if (res?.cancelled) {
+      notify('Cancelled');
+      return;
+    }
     if (!res?.ok && location.hostname.endsWith('linkedin.com') && el instanceof HTMLVideoElement && el.src.startsWith('blob:')) {
       // The helper cannot resolve some in-page streams (LinkedIn); record what the player is showing instead.
-      notify('Recording…', { sticky: true });
-      await recordVideo(el);
-      notify('Saved ✓');
+      notify('Recording… (takes as long as the video)', { sticky: true, cancellable: true });
+      notify((await recordVideo(el)) ? 'Saved ✓' : 'Cancelled');
       return;
     }
     notify(res?.ok ? 'Saved ✓' : `Failed: ${res?.error ?? 'unknown error'}`);

@@ -8,11 +8,27 @@ const DEFAULT_OUT = path.join(os.homedir(), 'Downloads', 'SocialMediaCrawler');
 // Homebrew/pip bins are often missing from the PATH of GUI-launched processes (e.g. native messaging hosts).
 const EXTRA_PATH = ['/opt/homebrew/bin', '/usr/local/bin', path.join(os.homedir(), '.local/bin')];
 
+// Running engine processes, so a cancelled download can stop them (with their ffmpeg children: each runs in
+// its own process group).
+const running = new Set();
+let cancelled = false;
+export function cancelAll() {
+  cancelled = true;
+  for (const child of running) {
+    try {
+      process.kill(-child.pid, 'SIGTERM');
+    } catch {}
+  }
+}
+
 // onLine (optional) sees each stdout line as it arrives, for progress reporting.
 function run(cmd, args, onLine) {
+  if (cancelled) return Promise.resolve({ code: -1, stdout: '', stderr: 'Cancelled' });
   return new Promise((resolve) => {
     const env = { ...process.env, PATH: [process.env.PATH, ...EXTRA_PATH].filter(Boolean).join(':') };
-    const child = spawn(cmd, args, { env });
+    const child = spawn(cmd, args, { env, detached: true });
+    running.add(child);
+    child.on('close', () => running.delete(child));
     let stdout = '';
     let stderr = '';
     let partial = '';

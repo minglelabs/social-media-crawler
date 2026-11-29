@@ -6,7 +6,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { downloadMedia } from '@minglelabs/smc-core';
+import { downloadMedia, cancelAll } from '@minglelabs/smc-core';
 
 function send(obj) {
   const body = Buffer.from(JSON.stringify(obj));
@@ -112,8 +112,11 @@ process.stdin.on('data', async (chunk) => {
     else if (!inFlight) process.exit(0);
   }
 });
-// Let a running download finish its cleanup (temp cookie file) before exiting.
+// The extension closes the port when it has the answer, or early when the user cancels: stop whatever is still
+// running, let it clean up (scratch dir, temp cookie file), then exit.
 process.stdin.on('end', () => {
   ended = true;
   if (!inFlight) process.exit(0);
+  log('cancelled');
+  cancelAll();
 });
