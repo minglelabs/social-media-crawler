@@ -9,6 +9,7 @@ plus a tool-calling harness (MCP server + CLI) so agents can do the same without
 Platforms change their UI all the time; we track those changes and ship fixes continuously. Full history: [CHANGELOG.md](CHANGELOG.md) · [Releases](https://github.com/minglelabs/social-media-crawler/releases)
 
 <!-- LATEST-UPDATES:START -->
+- **2026-11-29** — fix(all): downloads land directly in your Downloads folder (named <platform>_<file>) instead of two nested folders
 - **2026-11-29** — feat: cancel a running download from the toast (stops yt-dlp/gallery-dl, the browser save, or a LinkedIn recording)
 - **2026-11-27** — fix(facebook): photos download at original resolution instead of the small on-screen copy
 - **2026-11-27** — fix(tiktok): download button shows on narrow profile-grid thumbnails again
@@ -16,7 +17,6 @@ Platforms change their UI all the time; we track those changes and ship fixes co
 - **2026-11-27** — fix(x): videos that gallery-dl returns no results for now fall back to yt-dlp instead of failing
 - **2026-11-27** — fix(youtube): "Requested format is not available" after YouTube's player change; the helper now updates yt-dlp by itself when that happens
 - **2026-11-27** — fix(extension): no more "reading 'sendMessage'" after an update; open tabs get the new overlay without a refresh
-- **2026-11-27** — feat(youtube): show download progress in the toast; the helper logs failures to ~/Library/Logs/SocialMediaCrawler/helper.log
 <!-- LATEST-UPDATES:END -->
 
 ## Packages
@@ -39,7 +39,7 @@ npm run install-host                    # registers the native host for Chrome/B
 
 Load `packages/extension` via `chrome://extensions` → Developer mode → Load unpacked.
 The extension ID is fixed by the `key` in `manifest.json`: `fefnjlcneddhgncacaomimfadffdkchi`.
-Downloads go to `~/Downloads/SocialMediaCrawler/<platform>/`.
+Downloads go straight into `~/Downloads/`, named `<platform>_<file>`.
 
 ## Agent harness
 

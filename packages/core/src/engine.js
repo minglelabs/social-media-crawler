@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { PLATFORMS, detectPlatform } from './platforms.js';
 
-const DEFAULT_OUT = path.join(os.homedir(), 'Downloads', 'SocialMediaCrawler');
+const DEFAULT_OUT = path.join(os.homedir(), 'Downloads');
 // Homebrew/pip bins are often missing from the PATH of GUI-launched processes (e.g. native messaging hosts).
 const EXTRA_PATH = ['/opt/homebrew/bin', '/usr/local/bin', path.join(os.homedir(), '.local/bin')];
 
@@ -106,11 +106,12 @@ async function listWith(engine, url, opts) {
 }
 
 async function downloadWith(engine, url, opts) {
-  // One folder per platform, files directly inside (same layout as the extension): <out>/<platform>/<file>
-  const outDir = path.join(opts.outDir ?? DEFAULT_OUT, enginesFor(url).platform);
+  // Files go straight into the output folder (same as the extension), named <platform>_<uploader>_<id>.
+  const outDir = opts.outDir ?? DEFAULT_OUT;
+  const { platform } = enginesFor(url);
   if (engine === 'yt-dlp') {
     const base = [
-      '-o', path.join(outDir, '%(uploader)s_%(id)s.%(ext)s'),
+      '-o', path.join(outDir, `${platform}_%(uploader)s_%(id)s.%(ext)s`),
       '--no-warnings', '--print', 'after_move:filepath',
       // Progress lines ("SMC <percent>") on stdout, next to the printed file paths.
       '--progress', '--newline', '--progress-template', 'download:SMC %(progress._percent_str)s',
@@ -124,7 +125,7 @@ async function downloadWith(engine, url, opts) {
     // while anonymous ones download fine; so on YouTube try without cookies first, with them only as a fallback
     // (age-restricted / members-only videos).
     const attempts = [[...base, ...cookieArgs(opts), url]];
-    if (enginesFor(url).platform === 'youtube' && cookieArgs(opts).length) attempts.unshift([...base, url]);
+    if (platform === 'youtube' && cookieArgs(opts).length) attempts.unshift([...base, url]);
     // Video and audio are fetched one after the other, so the percentage restarts once; good enough for a toast.
     const onLine = (line) => {
       const m = /^SMC\s+([\d.]+)%/.exec(line.trim());

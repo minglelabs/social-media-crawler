@@ -1,7 +1,6 @@
 import { toNetscape } from './cookies.js';
 
 const NATIVE_HOST = 'com.minglelabs.social_media_crawler';
-const ROOT = 'SocialMediaCrawler';
 
 const PLATFORM_HOSTS = {
   instagram: 'instagram.com', youtube: 'youtube.com', tiktok: 'tiktok.com', facebook: 'facebook.com',
@@ -33,7 +32,8 @@ function bestImageUrl(url) {
 function filenameFor(url, platform, kind) {
   const base = decodeURIComponent(new URL(url).pathname.split('/').pop() || 'media').replace(/[^\w.-]+/g, '_');
   const hasExt = /\.[a-z0-9]{2,4}$/i.test(base);
-  return `${ROOT}/${platform}/${hasExt ? base : `${base}.${kind === 'video' ? 'mp4' : 'jpg'}`}`;
+  // Straight into the Downloads folder; the platform prefix keeps files from different sites apart.
+  return `${platform}_${hasExt ? base : `${base}.${kind === 'video' ? 'mp4' : 'jpg'}`}`;
 }
 
 function directUrl({ kind, mediaUrl }) {
@@ -152,7 +152,7 @@ async function viaHelper(msg, platform, tabId, job) {
   if (!res?.ok || !res.serve) return res;
   // The helper serves what it fetched on localhost; saving it through the browser puts it in the download list.
   for (const f of res.serve) {
-    const saved = await saveDirect(f.url, `${ROOT}/${platform}/${f.name}`, job);
+    const saved = await saveDirect(f.url, f.name.startsWith(`${platform}_`) ? f.name : `${platform}_${f.name}`, job);
     if (!saved.ok) return saved;
   }
   return { ok: true, via: res.via };

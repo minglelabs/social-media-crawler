@@ -38,7 +38,7 @@ async function handoff(url, opts) {
   const files = result.files.filter((f) => fs.existsSync(f));
   const flat = fs.mkdtempSync(path.join(os.tmpdir(), 'smc-serve-'));
   const names = files.map((f, i) => {
-    const name = `${i}_${path.basename(f)}`;
+    const name = files.length > 1 ? `${i}_${path.basename(f)}` : path.basename(f);
     fs.renameSync(f, path.join(flat, name));
     return name;
   });
